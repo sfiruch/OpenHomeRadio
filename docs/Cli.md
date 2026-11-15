@@ -6,7 +6,7 @@ openhomeradio --help
 ```
 
 Every protocol has the same `send`, `receive` and `decode` commands; protocol-specific extras sit under the protocol's
-command. Addresses, groups, keys, sequences, counters and frames are hexadecimal (with or without `0x`); frequencies
+command. Addresses, keys, sequences, counters and frames are hexadecimal (with or without `0x`); frequencies
 are in Hz. Status messages go to stderr, decoded frames to stdout. All values below are examples.
 
 Commands that use the radio accept `--host` (default `192.168.2.1`) and `--port` (default `30431`).
@@ -26,13 +26,13 @@ Capture files are raw interleaved little-endian 16-bit I/Q (`.cs16`). `decode` a
 ## Domino
 
 ```bash
-openhomeradio domino send 123456 20 Toggle
-openhomeradio domino send 123456 20 ContinuousDown --counter 42
+openhomeradio domino send 123456 Toggle
+openhomeradio domino send 123456 ContinuousDown --counter 42
 openhomeradio domino receive
 openhomeradio domino decode capture.cs16
 ```
 
-`send <address> <group> <command>` takes any `DominoCommand` name (case-insensitive) and the options `--value`,
+`send <address> <command>` takes any `DominoCommand` name (case-insensitive) and the options `--value`,
 `--counter` (default: random, so repeated runs are not ignored) and `--attenuation` (dB, default 10). It prints the
 counter used.
 

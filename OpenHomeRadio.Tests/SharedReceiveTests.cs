@@ -21,7 +21,7 @@ public sealed class SharedReceiveTests
     {
         var dominoSettings = new DominoSettings();
         var ioHomeSettings = new IoHomeSettings();
-        DominoFrame[] dominoFrames = [new() { Command = DominoCommand.ContinuousDown, Address = 0x123456, Counter = 0x33, Group = 0x20, Flag = 0x18 }];
+        DominoFrame[] dominoFrames = [new() { Command = DominoCommand.ContinuousDown, Address = 0x123456, Counter = 0x2033, Flag = 0x18 }];
         var dominoSignal = DominoModem.Modulate(dominoFrames, dominoSettings, TestSignals.SampleRateHz);
         var ioHomeSignal = IoHomeModem.Modulate([IoHomeFrameTests.ExecuteDown()], ioHomeSettings, TestSignals.SampleRateHz);
         Assert.IsTrue(DominoStart + dominoSignal.SampleCount < IoHomeStart, "the bursts must not overlap");
@@ -47,7 +47,7 @@ public sealed class SharedReceiveTests
         // of the other protocol is lost (with a peak-only threshold, 1/8 of the other's amplitude was already lost).
         var dominoSettings = new DominoSettings { TxAmplitude = dominoAmplitude };
         var ioHomeSettings = new IoHomeSettings { TxAmplitude = ioHomeAmplitude };
-        DominoFrame[] dominoFrames = [new() { Command = DominoCommand.Stop, Address = 0x123456, Counter = 0x34, Group = 0x20, Flag = 0x18 }];
+        DominoFrame[] dominoFrames = [new() { Command = DominoCommand.Stop, Address = 0x123456, Counter = 0x2034, Flag = 0x18 }];
         var shared = TestSignals.Compose(TestSignals.SharedCenterHz, BufferSamples,
             [
                 new Placement(DominoModem.Modulate(dominoFrames, dominoSettings, TestSignals.SampleRateHz), DominoStart),
@@ -64,7 +64,7 @@ public sealed class SharedReceiveTests
         var dominoSettings = new DominoSettings();
         var ioHomeSettings = new IoHomeSettings();
         var dominoOnly = TestSignals.Retune(DominoModem.Modulate(
-            [new DominoFrame { Command = DominoCommand.Toggle, Address = 0x123456, Group = 0x20, Flag = 0x18 }], dominoSettings, TestSignals.SampleRateHz),
+            [new DominoFrame { Command = DominoCommand.Toggle, Address = 0x123456, Counter = 0x2000, Flag = 0x18 }], dominoSettings, TestSignals.SampleRateHz),
             TestSignals.SharedCenterHz);
         var ioHomeOnly = TestSignals.Retune(IoHomeModem.Modulate([IoHomeFrameTests.ExecuteDown()], ioHomeSettings, TestSignals.SampleRateHz),
             TestSignals.SharedCenterHz);

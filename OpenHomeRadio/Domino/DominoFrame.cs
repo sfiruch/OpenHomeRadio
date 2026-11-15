@@ -8,7 +8,7 @@ namespace OpenHomeRadio.Domino;
 /// There is no encryption or authentication; actuators only check the CRC and that <see cref="Counter"/> changed.
 /// </summary>
 /// <remarks>
-/// Layout: bytes 0–3 system identifier, 4 command, 5–7 button address (little-endian), 8 counter, 9 group, 10 flag,
+/// Layout: bytes 0–3 system identifier, 4 command, 5–7 button address (little-endian), 8–9 counter (little-endian), 10 flag,
 /// 11 value, 12–13 CRC (big-endian) over bytes 0–11.
 /// </remarks>
 public sealed record DominoFrame
@@ -24,7 +24,6 @@ public sealed record DominoFrame
     private const int CommandIndex = 4;
     private const int AddressIndex = 5;
     private const int CounterIndex = 8;
-    private const int GroupIndex = 9;
     private const int FlagIndex = 10;
     private const int ValueIndex = 11;
     private const int BitsPerByte = 8;
@@ -50,13 +49,15 @@ public sealed record DominoFrame
     }
 
     /// <summary>
-    /// De-duplication counter (byte 8). A receiver acts only when it differs from the value it last saw for the address,
-    /// in either direction; the repeated frames of one press share it, successive presses change it.
+    /// De-duplication counter (bytes 8–9, little-endian). A receiver acts only when it differs from the value it last saw
+    /// for the address, in either direction; the repeated frames of one press share it, successive presses change it.
     /// </summary>
-    public byte Counter { get; init; }
-
-    /// <summary>Byte 9, constant per remote (for example 0x20 or 0x23). Exact meaning unknown.</summary>
-    public byte Group { get; init; }
+    /// <remarks>
+    /// Remotes increment it by one per press, and byte 9 carries into the next value when byte 8 wraps, so it is one
+    /// 16-bit counter shared by all buttons of a remote. Whether actuators compare both bytes or only byte 8 is unknown;
+    /// they accept a byte 9 that differs from the real remote's.
+    /// </remarks>
+    public ushort Counter { get; init; }
 
     /// <summary>
     /// Byte 10. A press is sent as a few frames with one value followed by more with it decremented by one; the value
@@ -76,8 +77,7 @@ public sealed record DominoFrame
         frame[AddressIndex] = (byte)Address;
         frame[AddressIndex + 1] = (byte)(Address >> BitsPerByte);
         frame[AddressIndex + 2] = (byte)(Address >> (2 * BitsPerByte));
-        frame[CounterIndex] = Counter;
-        frame[GroupIndex] = Group;
+        BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(CounterIndex), Counter);
         frame[FlagIndex] = Flag;
         frame[ValueIndex] = Value;
         BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(PayloadLength), ComputeCrc(frame.AsSpan(0, PayloadLength)));
@@ -98,8 +98,7 @@ public sealed record DominoFrame
             SystemId = BinaryPrimitives.ReadUInt32BigEndian(bytes),
             Command = (DominoCommand)bytes[CommandIndex],
             Address = (uint)(bytes[AddressIndex] | (bytes[AddressIndex + 1] << BitsPerByte) | (bytes[AddressIndex + 2] << (2 * BitsPerByte))),
-            Counter = bytes[CounterIndex],
-            Group = bytes[GroupIndex],
+            Counter = BinaryPrimitives.ReadUInt16LittleEndian(bytes[CounterIndex..]),
             Flag = bytes[FlagIndex],
             Value = bytes[ValueIndex],
         };
@@ -122,5 +121,5 @@ public sealed record DominoFrame
 
     /// <summary>A compact, human-readable description of the frame.</summary>
     public override string ToString() =>
-        $"{Command} address 0x{Address:X6} group 0x{Group:X2} counter 0x{Counter:X2} flag 0x{Flag:X2} value 0x{Value:X2} system 0x{SystemId:X8}";
+        $"{Command} address 0x{Address:X6} counter 0x{Counter:X4} flag 0x{Flag:X2} value 0x{Value:X2} system 0x{SystemId:X8}";
 }

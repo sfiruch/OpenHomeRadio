@@ -193,7 +193,7 @@ selftestCommand.SetAction(_ =>
 
     Console.WriteLine("Round trips (synthetic values):");
     var sampleRate = plutoDefaults.SampleRateHz;
-    var dominoFrame = new DominoFrame { Command = DominoCommand.Toggle, Address = 0x123456, Group = 0x20, Counter = 0x42, Flag = 0x18 };
+    var dominoFrame = new DominoFrame { Command = DominoCommand.Toggle, Address = 0x123456, Counter = 0x2042, Flag = 0x18 };
     Check("Domino frame serialise/parse", DominoFrame.TryParse(dominoFrame.ToBytes(), out var parsedDomino) && parsedDomino == dominoFrame);
     var dominoSignal = DominoModem.Modulate([dominoFrame], dominoDefaults, sampleRate);
     Check("Domino modulate/demodulate", DominoModem.Demodulate(dominoSignal, dominoDefaults).Contains(dominoFrame));
@@ -273,27 +273,26 @@ decodeCommand.SetAction((p, ct) => DecodeAsync(p, domino: true, ioHome: true, ct
 
 // domino
 var dominoAddressArgument = new Argument<uint>("address") { Description = "24-bit button address, hex (e.g. 123456).", CustomParser = Hex(DominoFrame.MaxAddress) };
-var dominoGroupArgument = new Argument<uint>("group") { Description = "Group byte of the remote, hex (e.g. 20).", CustomParser = Hex(byte.MaxValue) };
 var dominoCommandArgument = new Argument<DominoCommand>("command") { HelpName = "command", Description = $"One of {string.Join(", ", Enum.GetNames<DominoCommand>())}." };
 var valueOption = new Option<byte>("--value") { Description = "The command's argument, decimal (for example a lock level)." };
-var counterOption = new Option<uint>("--counter") { Description = "Counter byte to send, hex. An actuator ignores a counter equal to the last one it saw. Default random.", CustomParser = Hex(byte.MaxValue) };
+var counterOption = new Option<uint>("--counter") { Description = "16-bit counter to send, hex. An actuator ignores a counter equal to the last one it saw. Default random.", CustomParser = Hex(ushort.MaxValue) };
 var dominoAttenuationOption = new Option<double>("--attenuation") { Description = "Transmit power back-off in dB (0 = maximum power).", DefaultValueFactory = _ => dominoDefaults.TxAttenuationDb };
-var dominoSendCommand = new Command("send", "Send a command as a remote button. Example: openhomeradio domino send 123456 20 ContinuousDown")
+var dominoSendCommand = new Command("send", "Send a command as a remote button. Example: openhomeradio domino send 123456 ContinuousDown")
 {
-    dominoAddressArgument, dominoGroupArgument, dominoCommandArgument, valueOption, counterOption, dominoAttenuationOption, hostOption, portOption,
+    dominoAddressArgument, dominoCommandArgument, valueOption, counterOption, dominoAttenuationOption, hostOption, portOption,
 };
 dominoSendCommand.SetAction(async (p, ct) =>
 {
     await using var sdr = Connect(p);
     var client = new DominoClient(sdr, new DominoSettings { TxAttenuationDb = p.GetValue(dominoAttenuationOption) })
     {
-        Counter = p.GetResult(counterOption) is null ? (byte)Random.Shared.Next(byte.MaxValue + 1) : (byte)p.GetValue(counterOption),
+        Counter = p.GetResult(counterOption) is null ? (ushort)Random.Shared.Next(ushort.MaxValue + 1) : (ushort)p.GetValue(counterOption),
     };
-    var device = new DominoDevice(p.GetValue(dominoAddressArgument), (byte)p.GetValue(dominoGroupArgument));
+    var device = new DominoDevice(p.GetValue(dominoAddressArgument));
     var counter = client.Counter;
     await client.SendAsync(device, p.GetValue(dominoCommandArgument), p.GetValue(valueOption), ct);
-    Console.WriteLine($"Sent {p.GetValue(dominoCommandArgument)} to address {device.Address:X6} group {device.Group:X2}.");
-    Console.WriteLine($"Used counter {counter:X2}; next counter {client.Counter:X2} (pass --counter {client.Counter:X2} next time).");
+    Console.WriteLine($"Sent {p.GetValue(dominoCommandArgument)} to address {device.Address:X6}.");
+    Console.WriteLine($"Used counter {counter:X4}; next counter {client.Counter:X4} (pass --counter {client.Counter:X4} next time).");
     return ExitSuccess;
 });
 

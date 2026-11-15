@@ -9,7 +9,7 @@ using OpenHomeRadio.Sdr;
 
 const string StatePath = "sharedradio-state.json";
 const uint WindowRemoteAddress = 0xABCDEF;              // the address our own IoHome remote identity transmits as
-var blind = new DominoDevice(Address: 0x123456, Group: 0x20); // a Domino button address the blind has learned
+var blind = new DominoDevice(Address: 0x123456); // a Domino button address the blind has learned
 var listenAfterSends = TimeSpan.FromSeconds(30);
 
 // The state file holds the IoHome system key, so a real application should store it somewhere protected.
@@ -70,4 +70,4 @@ catch (OperationCanceledException)
 }
 
 /// <summary>What must survive a restart: the IoHome key, and the counters devices use to reject replays.</summary>
-internal sealed record RadioState(string IoHomeKey, byte DominoCounter, ushort IoHomeSequence);
+internal sealed record RadioState(string IoHomeKey, ushort DominoCounter, ushort IoHomeSequence);

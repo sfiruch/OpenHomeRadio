@@ -24,8 +24,8 @@ public sealed class ModemTests
 
     private static readonly DominoFrame[] DominoPress =
     [
-        new() { Command = DominoCommand.Up, Address = 0x123456, Counter = 0x10, Group = 0x20, Flag = 0x05 },
-        new() { Command = DominoCommand.Up, Address = 0x123456, Counter = 0x10, Group = 0x20, Flag = 0x04 },
+        new() { Command = DominoCommand.Up, Address = 0x123456, Counter = 0x2010, Flag = 0x05 },
+        new() { Command = DominoCommand.Up, Address = 0x123456, Counter = 0x2010, Flag = 0x04 },
     ];
 
     private static IqBuffer ModulateDomino() => DominoModem.Modulate(DominoPress, DominoDefaults, TestSignals.SampleRateHz);

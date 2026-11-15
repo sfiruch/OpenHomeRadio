@@ -26,13 +26,12 @@ specification. All example values are synthetic.
 | 0–3 | System ID | `C3 0F 22 77` on every remote observed so far. Possibly installation-specific: configurable as `DominoSettings.SystemId`. |
 | 4 | Command | See below |
 | 5–7 | Button address | 24-bit, little-endian. Each remote button has its own address (up/down share one). |
-| 8 | Counter | De-duplication token (see below) |
-| 9 | Group | Constant per remote (e.g. `0x20`); meaning unknown |
+| 8–9 | Counter | 16-bit de-duplication counter, little-endian (see below) |
 | 10 | Flag | Depends on the command; each press sends a few frames with value *N*, then frames with *N*−1 |
 | 11 | Value | Command argument (e.g. a lock level), otherwise 0 |
 | 12–13 | CRC | CRC-16/CCITT-FALSE over bytes 0–11 (poly `0x1021`, init `0xFFFF`, no reflection, no final XOR), big-endian |
 
-Example (synthetic): `ContinuousDown` from button `0x123456`, group `0x20`, counter `0x01`:
+Example (synthetic): `ContinuousDown` from button `0x123456`, counter `0x2001`:
 
 ```
 C3 0F 22 77 04 56 34 12 01 20 18 00 | D7 C0   flag 0x18, sent 3×
@@ -67,11 +66,16 @@ direction. The repeated frames of one press share a counter, so a press acts onc
 different value works, and no pairing is required to send. Actuators learn several button addresses (for example one
 per remote), and any of them controls the device.
 
+A remote has one counter for all its buttons and increments it by one per press. Byte 9 was once read as a constant
+"group" byte, but on a real remote it went from `0x10` to `0x11` exactly when byte 8 wrapped from `0xFF` to `0x00`, so
+the two bytes form one 16-bit counter. Actuators also accept frames whose byte 9 differs from their remote's.
+
 `DominoClient` increments its `Counter` on every send. Persist it so the first command after a restart does not
 repeat the previous value.
 
 ## Open questions
 
-- The meaning of the Group and Flag bytes.
+- The meaning of the Flag byte.
+- Whether actuators compare both counter bytes or only byte 8.
 - Whether the system ID is a manufacturer constant or an installation ID.
 - Whether actuators ever transmit (acknowledge or report state).

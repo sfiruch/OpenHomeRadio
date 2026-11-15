@@ -57,12 +57,12 @@ await using var sdr = new PlutoSdr();                // defaults to 192.168.2.1:
 ### Domino
 
 Domino devices have no pairing or encryption: an actuator obeys the button addresses it has learned. Read the
-address and group of your remote's button with `ReceiveAsync` (or `openhomeradio domino receive`), then send as that
+address of your remote's button with `ReceiveAsync` (or `openhomeradio domino receive`), then send as that
 button.
 
 ```csharp
 var domino = new DominoClient(sdr) { Counter = state.DominoCounter };
-var blind = new DominoDevice(Address: 0x123456, Group: 0x20);
+var blind = new DominoDevice(Address: 0x123456);
 
 await domino.SendAsync(blind, DominoCommand.ContinuousDown);   // full travel; Up/Down step, Stop halts
 state.DominoCounter = domino.Counter;                            // persist
@@ -152,7 +152,7 @@ openhomeradio selftest                          # protocol self-test, no hardwar
 openhomeradio receive                           # decode all protocols live
 openhomeradio capture 30 capture.cs16           # record raw I/Q
 openhomeradio decode capture.cs16
-openhomeradio domino send 123456 20 Toggle
+openhomeradio domino send 123456 Toggle
 openhomeradio iohome send 000102030405060708090A0B0C0D0E0F ABCDEF down --sequence 0042
 ```
 

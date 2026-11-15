@@ -12,25 +12,23 @@ public sealed class DominoFrameTests
     {
         Command = DominoCommand.ContinuousDown,
         Address = 0x123456,
-        Counter = 0x2A,
-        Group = 0x20,
+        Counter = 0x202A,
         Flag = 0x18,
     };
 
-    private const string DefaultSystemFrameHex = "C30F2277" + "04" + "563412" + "2A" + "20" + "18" + "00" + "FE91";
+    private const string DefaultSystemFrameHex = "C30F2277" + "04" + "563412" + "2A20" + "18" + "00" + "FE91";
 
     private static readonly DominoFrame CustomSystemFrame = new()
     {
         SystemId = 0x01020304,
         Command = DominoCommand.Toggle,
         Address = 0xABCDEF,
-        Counter = 0xFF,
-        Group = 0x23,
+        Counter = 0x23FF,
         Flag = 0x17,
         Value = 0x07,
     };
 
-    private const string CustomSystemFrameHex = "01020304" + "06" + "EFCDAB" + "FF" + "23" + "17" + "07" + "5000";
+    private const string CustomSystemFrameHex = "01020304" + "06" + "EFCDAB" + "FF23" + "17" + "07" + "5000";
 
     [TestMethod]
     public void Crc_MatchesCcittFalseCheckValue() =>

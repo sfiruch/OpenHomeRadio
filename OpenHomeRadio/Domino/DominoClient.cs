@@ -38,7 +38,7 @@ public sealed class DominoClient
     public DominoSettings Settings { get; }
 
     /// <summary>
-    /// The counter byte the next command will carry; every send uses it and then increments it (wrapping at 255).
+    /// The 16-bit counter the next command will carry; every send uses it and then increments it (wrapping at 65535).
     /// </summary>
     /// <remarks>
     /// An actuator ignores a command whose counter equals the last one it saw for that address, so persist this value
@@ -47,27 +47,27 @@ public sealed class DominoClient
     /// addresses; if a real remote uses the same address, its own counter may coincide with ours and one command is
     /// then ignored — sending again fixes it.
     /// </remarks>
-    public byte Counter
+    public ushort Counter
     {
-        get => (byte)Volatile.Read(ref _counter);
+        get => (ushort)Volatile.Read(ref _counter);
         set => Volatile.Write(ref _counter, value);
     }
 
     /// <summary>Sends one command the way a remote does: a few frames with the primary flag, then more with the flag minus one.</summary>
-    /// <param name="device">The target address and group.</param>
+    /// <param name="device">The target button address.</param>
     /// <param name="command">The command.</param>
     /// <param name="cancellationToken">Cancels the transmission.</param>
     public Task SendAsync(DominoDevice device, DominoCommand command, CancellationToken cancellationToken = default) =>
         SendAsync(device, command, 0, cancellationToken);
 
     /// <summary>Sends one command with an argument (for example a lock level for <see cref="DominoCommand.LockLevelSet"/>).</summary>
-    /// <param name="device">The target address and group.</param>
+    /// <param name="device">The target button address.</param>
     /// <param name="command">The command.</param>
     /// <param name="value">The command's argument (frame byte 11).</param>
     /// <param name="cancellationToken">Cancels the transmission.</param>
     public Task SendAsync(DominoDevice device, DominoCommand command, byte value, CancellationToken cancellationToken = default)
     {
-        var counter = (byte)(Interlocked.Increment(ref _counter) - 1);
+        var counter = (ushort)(Interlocked.Increment(ref _counter) - 1);
         var primaryFlag = command is DominoCommand.Up or DominoCommand.Down ? StepFlag : DefaultFlag;
         var frames = new[] { (Flag: primaryFlag, Repeats: Settings.PrimaryFrameRepeats), (Flag: (byte)(primaryFlag - 1), Repeats: Settings.SecondaryFrameRepeats) }
             .SelectMany(variant => Enumerable.Repeat(new DominoFrame
@@ -75,7 +75,6 @@ public sealed class DominoClient
                 SystemId = Settings.SystemId,
                 Command = command,
                 Address = device.Address,
-                Group = device.Group,
                 Counter = counter,
                 Flag = variant.Flag,
                 Value = value,
@@ -94,7 +93,7 @@ public sealed class DominoClient
     /// <param name="cancellationToken">Ends the enumeration.</param>
     public async IAsyncEnumerable<DominoFrame> ReceiveAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var recent = new RecentKeys<(uint, DominoCommand, byte)>(Settings.DeduplicationWindow, _timeProvider);
+        var recent = new RecentKeys<(uint, DominoCommand, ushort)>(Settings.DeduplicationWindow, _timeProvider);
         await foreach (var buffer in _sdr.ReceiveAsync(cancellationToken).ConfigureAwait(false))
             foreach (var frame in DominoModem.Demodulate(buffer, Settings))
                 if (frame.SystemId == Settings.SystemId && recent.TryAdd((frame.Address, frame.Command, frame.Counter)))
