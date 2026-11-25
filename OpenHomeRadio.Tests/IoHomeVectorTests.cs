@@ -44,6 +44,73 @@ public sealed class IoHomeVectorTests
             [(byte)IoHomeCommand.Execute, 0x01, 0x43, (byte)((ushort)IoHomeAction.Stop >> 8), unchecked((byte)IoHomeAction.Stop), 0x00, 0x00]));
 
     [TestMethod]
+    public void ConstructIv1WChecksum_MatchesTwoWayAskChallengeVector()
+    {
+        // iown-homecontrol linklayer.md worked example: AskChallenge (payload 0x31) with challenge 123456789ABC
+        // yields MAC IV 31 55555555555555 0062 123456789ABC. Bytes 8-9 (0062) are the payload checksum, which is the
+        // same two-accumulator checksum as 1W. This pins that our MAC arithmetic carries over to 2W; the 2W response
+        // IV differs only in that the 6 challenge bytes replace the 2 sequence bytes plus 0x55 padding at offset 10.
+        var iv = IoHomeCrypto.ConstructIv1W([0x31], [0x00, 0x00]);
+        Assert.AreEqual("0062", Convert.ToHexString(iv.AsSpan(8, 2)));
+        Assert.AreEqual("3155555555555555", Convert.ToHexString(iv.AsSpan(0, 8)));
+    }
+
+    [TestMethod]
+    public void VeluxPairingKeyTransfer_RecoversAKeyThatAuthenticatesTheRemote()
+    {
+        // A real VELUX PAIR-button key transfer, captured 2026-11-25 from remote 0x2A606E. These frames carry NO MAC, so
+        // the 16-byte encrypted key is 5A46527A2D2EC12ACB29893F491EFC4C (the parser mis-splits it as 12 data + 6 MAC).
+        var encryptedKey = Convert.FromHexString("5A46527A2D2EC12ACB29893F491EFC4C");
+        var recovered = IoHomeCrypto.Encrypt1WKey(encryptedKey, 0x2A606E);
+
+        // The key is correct iff it authenticates that remote's ordinary Execute frames, captured separately.
+        Assert.IsTrue(IoHomeFrame.TryParse(Convert.FromHexString("F60000003F2A606E000161C8000000064D51AC137FDC28C142"), out var execute));
+        Assert.IsTrue(IoHomeKeys.Verify(recovered, execute), $"recovered key {Convert.ToHexString(recovered)} does not verify the Execute frame");
+    }
+
+    [TestMethod]
+    public void VeluxPairingKeyTransfer_IsReproducedByteForByte() =>
+        // The captured no-MAC key transfer (remote 0x2A606E, dest 0x0000BF, seq 0x06A5) must serialise byte-for-byte.
+        Assert.AreEqual("FC000000BF2A606E305A46527A2D2EC12ACB29893F491EFC4C010106A5FC26", Convert.ToHexString(new IoHomeFrame
+        {
+            Command = IoHomeCommand.KeyTransfer1W,
+            Destination = 0x0000BF,
+            Source = 0x2A606E,
+            Data = Convert.FromHexString("5A46527A2D2EC12ACB29893F491EFC4C"),
+            Trailer = [0x01, 0x01],
+            Sequence = 0x06A5,
+        }.ToBytes()));
+
+    [TestMethod]
+    public void VeluxPairingKeyTransfer_ParsesWithNoMacAndFullKey()
+    {
+        Assert.IsTrue(IoHomeFrame.TryParse(Convert.FromHexString("FC000000BF2A606E305A46527A2D2EC12ACB29893F491EFC4C010106A5FC26"), out var frame));
+        Assert.AreEqual(IoHomeCommand.KeyTransfer1W, frame.Command);
+        Assert.AreEqual(0x0000BFu, frame.Destination);
+        Assert.AreEqual(0x2A606Eu, frame.Source);
+        Assert.AreEqual("5A46527A2D2EC12ACB29893F491EFC4C", Convert.ToHexString(frame.Data), "the full 16-byte key, not a MAC-truncated 12");
+        Assert.AreEqual("0101", Convert.ToHexString(frame.Trailer));
+        Assert.AreEqual((ushort)0x06A5, frame.Sequence);
+        Assert.AreEqual(0, frame.Mac.Length, "a VELUX key transfer carries no MAC");
+        Assert.AreEqual("FC000000BF2A606E305A46527A2D2EC12ACB29893F491EFC4C010106A5FC26", Convert.ToHexString(frame.ToBytes()), "round-trips");
+    }
+
+    [TestMethod]
+    public void VeluxPairingRemove_IsReproducedByteForByte()
+    {
+        // Signing the RemoveController1W with the recovered key must reproduce the captured frame, confirming the key.
+        var key = IoHomeCrypto.Encrypt1WKey(Convert.FromHexString("5A46527A2D2EC12ACB29893F491EFC4C"), 0x2A606E);
+        Assert.AreEqual("F10000003F2A606E390006A46FA0571B67CD0727", Convert.ToHexString(new IoHomeFrame
+        {
+            Command = IoHomeCommand.RemoveController1W,
+            Destination = IoHomeFrame.BroadcastAddress,
+            Source = 0x2A606E,
+            Data = [0x00],
+            Sequence = 0x06A4,
+        }.Sign(key).ToBytes()));
+    }
+
+    [TestMethod]
     public void Encrypt1WKey_MatchesDocumentedVector() =>
         Assert.AreEqual(EncryptedKeyHex, Convert.ToHexString(IoHomeCrypto.Encrypt1WKey(DocumentationKey, DocumentationNode)));
 

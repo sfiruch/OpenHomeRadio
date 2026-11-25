@@ -103,14 +103,16 @@ public sealed class IoHomeFrame
     public byte[] ToBytes()
     {
         var parameterLength = Data.Length + Trailer.Length;
-        if (Mac.Length != IoHomeCrypto.MacSize)
+        // Real VELUX pairing key transfers go out with no MAC at all; every other frame must be signed first.
+        var macless = Command == IoHomeCommand.KeyTransfer1W && Mac.Length == 0;
+        if (Mac.Length != IoHomeCrypto.MacSize && !macless)
             throw new InvalidOperationException($"The frame has no MAC; call {nameof(Sign)} first.");
         if (parameterLength > MaxParameterLength)
             throw new InvalidOperationException($"A frame carries at most {MaxParameterLength} parameter bytes.");
         if (Destination > MaxAddress || Source > MaxAddress)
             throw new InvalidOperationException("Node addresses are 24 bits.");
 
-        var frame = new byte[MinLength + parameterLength];
+        var frame = new byte[MinLength - (macless ? IoHomeCrypto.MacSize : 0) + parameterLength];
         // Key transfers count the length without the MAC (as in the published reference frame); otherwise their 18
         // parameter bytes would overflow the 5-bit field.
         frame[0] = ControlByte0 ?? (byte)(StartEndFlags | Protocol1WBit
@@ -139,17 +141,24 @@ public sealed class IoHomeFrame
         if (bytes.Length < MinLength || (bytes[0] & Protocol1WBit) == 0)
             return false;
 
-        foreach (var overhead in (ReadOnlySpan<int>)[LengthOverheadWithMac, LengthOverheadWithoutMac])
+        // Three framings share the same bytes/CRC: a normal frame (MAC, standard length), a standard key transfer (MAC,
+        // length counted without the MAC), and a real VELUX key transfer (no MAC at all). The last two both set control
+        // byte 0 to the no-MAC length, so a VELUX frame also satisfies the MAC framing with a short, invalid key; the
+        // dataLength==KeySize check below rejects that, leaving the no-MAC reading.
+        foreach (var (overhead, macSize) in (ReadOnlySpan<(int, int)>)[(LengthOverheadWithMac, IoHomeCrypto.MacSize), (LengthOverheadWithoutMac, IoHomeCrypto.MacSize), (LengthOverheadWithoutMac, 0)])
         {
             var parameterLength = (bytes[0] & LengthMask) - overhead;
-            var length = MinLength + parameterLength;
+            var length = HeaderLength + parameterLength + SequenceSize + macSize + CrcSize;
             if (parameterLength < 0 || parameterLength > MaxParameterLength || bytes.Length < length
                 || IoHomeCrypto.Crc16Kermit(bytes[..(length - CrcSize)]) != BinaryPrimitives.ReadUInt16LittleEndian(bytes[(length - CrcSize)..]))
                 continue;
 
             var command = (IoHomeCommand)bytes[CommandIndex];
+            // A MAC-less frame is only ever a VELUX key transfer, and any key transfer carries a full 16-byte key.
             var parameters = bytes.Slice(HeaderLength, parameterLength);
             var dataLength = command == IoHomeCommand.KeyTransfer1W ? Math.Min(parameterLength, IoHomeCrypto.KeySize) : parameterLength;
+            if (command == IoHomeCommand.KeyTransfer1W ? dataLength != IoHomeCrypto.KeySize : macSize == 0)
+                continue;
             frame = new IoHomeFrame
             {
                 ControlByte0 = bytes[0],
@@ -160,7 +169,7 @@ public sealed class IoHomeFrame
                 Data = parameters[..dataLength].ToArray(),
                 Trailer = parameters[dataLength..].ToArray(),
                 Sequence = BinaryPrimitives.ReadUInt16BigEndian(bytes[(HeaderLength + parameterLength)..]),
-                Mac = bytes.Slice(HeaderLength + parameterLength + SequenceSize, IoHomeCrypto.MacSize).ToArray(),
+                Mac = macSize == 0 ? [] : bytes.Slice(HeaderLength + parameterLength + SequenceSize, IoHomeCrypto.MacSize).ToArray(),
             };
             return true;
         }

@@ -16,8 +16,13 @@ public sealed class IoHomeClient
     private const byte OriginatorUser = 0x01;
     private const byte NoFunctionalParameter = 0x00;
     private const byte KeyTransferTag = 0x01;
+    private const byte RemoveControllerPayload = 0x00;
     private const int BitsPerByte = 8;
     private const double FullPositionPercent = 100;
+
+    // The destinations a real VELUX remote's PAIR button sends its key transfer to (captured from hardware); not the
+    // broadcast address a plain 1W pairing uses.
+    private static readonly uint[] VeluxPairingDestinations = [0x0000BF, 0x0000FF, 0x00037F];
 
     private readonly ISdrTransceiver _sdr;
     private readonly TimeProvider _timeProvider;
@@ -80,6 +85,48 @@ public sealed class IoHomeClient
             Data = IoHomeCrypto.Encrypt1WKey(remote.SystemKey.Span, remote.Address),
             Trailer = [remote.Manufacturer, KeyTransferTag],
         }.Sign(remote.SystemKey.Span), cancellationToken);
+    }
+
+    /// <summary>
+    /// Pairs <paramref name="remote"/> into a VELUX actuator in learn mode, reproducing exactly what a real VELUX remote's
+    /// PAIR button sends (captured from hardware): a signed <see cref="IoHomeCommand.RemoveController1W"/> to clear any
+    /// existing binding, then the controller's key in three <b>unauthenticated (no-MAC)</b> key transfers to the fixed
+    /// VELUX pairing destinations. This differs from <see cref="PairAsync"/> (a signed broadcast key transfer), which does
+    /// not enrol VELUX actuators. Put the actuator into pairing mode first.
+    /// </summary>
+    /// <param name="remote">The controller identity to pair; its <see cref="IoHomeRemote.Sequence"/> advances by one per frame (four in total).</param>
+    /// <param name="cancellationToken">Cancels the (remaining) transmission.</param>
+    /// <returns>The frames that were sent, in order.</returns>
+    public async Task<IReadOnlyList<IoHomeFrame>> PairVeluxAsync(IoHomeRemote remote, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(remote);
+        var sent = new List<IoHomeFrame>
+        {
+            await TransmitAsync(new IoHomeFrame
+            {
+                Command = IoHomeCommand.RemoveController1W,
+                Destination = IoHomeFrame.BroadcastAddress,
+                Source = remote.Address,
+                ControlByte1 = remote.ControlByte1,
+                Data = [RemoveControllerPayload],
+                Sequence = remote.TakeSequence(),
+            }.Sign(remote.SystemKey.Span), cancellationToken).ConfigureAwait(false),
+        };
+
+        var encryptedKey = IoHomeCrypto.Encrypt1WKey(remote.SystemKey.Span, remote.Address);
+        foreach (var destination in VeluxPairingDestinations)
+            sent.Add(await TransmitAsync(new IoHomeFrame
+            {
+                Command = IoHomeCommand.KeyTransfer1W,
+                Destination = destination,
+                Source = remote.Address,
+                ControlByte1 = remote.ControlByte1,
+                Data = encryptedKey,
+                Trailer = [remote.Manufacturer, KeyTransferTag],
+                Sequence = remote.TakeSequence(),
+                // Deliberately not signed: VELUX pairing key transfers carry no MAC.
+            }, cancellationToken).ConfigureAwait(false));
+        return sent;
     }
 
     /// <summary>

@@ -19,7 +19,7 @@ and follows the same pattern (see [Adding a protocol](#adding-a-protocol)).
 | Namespace | Compatible with | Frequency | Capabilities | Verification |
 |---|---|---|---|---|
 | `OpenHomeRadio.Domino` | Dominoswiss-compatible blind, light and socket actuators and their remotes | 869.000 MHz | Send commands, receive button presses | Send and receive verified on real hardware |
-| `OpenHomeRadio.IoHome` | io-homecontrol single-way (1W) actuators, e.g. Velux roof windows and blinds | 868.950 MHz | Send up/down/stop, receive and decode frames, recover and verify keys, pair a new controller, positions | Send, receive and key recovery verified on real hardware; pairing a *new* controller and positions are implemented from the protocol description but not yet hardware-tested |
+| `OpenHomeRadio.IoHome` | io-homecontrol single-way (1W) actuators, e.g. Velux roof windows and blinds | 868.950 MHz | Send up/down/stop, receive and decode frames, recover and verify keys, pair a new controller (plain 1W and VELUX), positions | Send, receive, key recovery and **VELUX pairing** (`PairVeluxAsync`) verified on real hardware; the plain broadcast 1W pairing and positions are from the protocol description and not hardware-tested |
 
 Protocol details: [docs/Domino.md](docs/Domino.md), [docs/IoHome.md](docs/IoHome.md).
 

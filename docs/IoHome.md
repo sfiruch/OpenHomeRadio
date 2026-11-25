@@ -79,12 +79,19 @@ authorised to control.** Two-way remotes exchange keys by challenge-response and
 
 ## Controllers and pairing
 
-An actuator obeys commands from a controller address it has learned, signed with that controller's key. There are two
-ways to get such a controller:
+An actuator obeys commands from a controller address it has learned, signed with that controller's key. Each controller
+has its own key; the actuator stores one `(address → key)` per controller, so several remotes with different keys can
+drive the same actuator. There are three ways to get such a controller:
 
-1. **Pair a new one.** Generate a key (`IoHomeKeys.Generate`), choose an address, put the actuator in learn mode and
-   call `PairAsync`. Store the key, address and sequence; regenerating the key un-pairs every actuator.
-2. **Act as an existing remote** of your installation, with its address (visible in its frames) and its recovered key.
+1. **Pair a new one into a VELUX actuator** with `PairVeluxAsync` (verified on hardware). Generate a key
+   (`IoHomeKeys.Generate`), choose an address, put the actuator in pairing mode, and call it. This reproduces exactly
+   what a real VELUX PAIR button sends: a signed `RemoveController1W`, then the controller's key in three
+   **unauthenticated (no-MAC) key transfers** to the fixed VELUX pairing destinations `0x0000BF`, `0x0000FF`,
+   `0x00037F`. These no-MAC key transfers are a distinct on-air format; the library builds and parses them (a parsed one
+   has a 16-byte `Data` and an empty `Mac`).
+2. **Pair with a plain broadcast key transfer** via `PairAsync` (a signed 1W key transfer to the broadcast address).
+   This is from the protocol description and does **not** enrol VELUX actuators — use `PairVeluxAsync` for those.
+3. **Act as an existing remote** of your installation, with its address (visible in its frames) and its recovered key.
 
 One `IoHomeRemote` is one controller identity: only actuators paired to its address react. Use several identities to
 control devices independently.
@@ -109,5 +116,6 @@ with one sequence number. Reception is unaffected because the demodulator tracks
 ## Open questions
 
 - The root cause of the unstable transmit-frequency correction.
-- Pairing a new controller and positions on real hardware.
+- Positions on real hardware (VELUX pairing via `PairVeluxAsync` is now hardware-verified).
+- Whether the three VELUX pairing destinations are fixed or actuator-specific (replicated as captured so far).
 - Whether directed (non-broadcast) commands to battery-powered actuators need the low-power flag in control byte 1.

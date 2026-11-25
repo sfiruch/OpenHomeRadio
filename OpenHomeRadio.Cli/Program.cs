@@ -80,8 +80,23 @@ var offsetsOption = new Option<IReadOnlyList<double>>("--offsets")
 };
 var destinationOption = new Option<uint>("--destination") { Description = "Destination node, hex. Default: broadcast to every actuator paired with this remote.", CustomParser = Hex(IoHomeFrame.MaxAddress) };
 var ioHomeAttenuationOption = new Option<double>("--attenuation") { Description = "Transmit power back-off in dB (0 = maximum power).", DefaultValueFactory = _ => ioHomeDefaults.TxAttenuationDb };
+var manufacturerOption = new Option<byte>("--manufacturer") { Description = "Manufacturer byte of a key transfer: 1 or 2 depending on the actuator family.", DefaultValueFactory = _ => IoHomeRemote.DefaultManufacturer };
+var rxCenterOption = new Option<long>("--rx-center") { Description = "Receive tuning in Hz. Raise the bandwidth to match when widening it. Default covers channel 2 only; to catch a 2W exchange across channels 1-3 (868.25/868.95/869.85 MHz) use --rx-center 869050000 --rx-bandwidth 2000000.", DefaultValueFactory = _ => plutoDefaults.ReceiveCenterFrequencyHz };
+var rxBandwidthOption = new Option<long>("--rx-bandwidth") { Description = "Receiver analog filter bandwidth in Hz.", DefaultValueFactory = _ => plutoDefaults.ReceiveBandwidthHz };
+var rxGainOption = new Option<int>("--rx-gain") { Description = "Receiver gain in dB. Lower it (e.g. 10) if a strong nearby transmitter clips the ADC (peaks pinned near 2048).", DefaultValueFactory = _ => plutoDefaults.ReceiveGainDb };
+var rxRateOption = new Option<long>("--rx-rate") { Description = "Receive sample rate in Hz, which also sets the captured span. Raise it (e.g. 6000000) with --rx-bandwidth to cover the whole 868-870 MHz band and rule out a transmission on an unexpected frequency.", DefaultValueFactory = _ => plutoDefaults.SampleRateHz };
 
-PlutoSdr Connect(ParseResult p) => new(new PlutoSdrOptions { Host = p.GetValue(hostOption)!, Port = p.GetValue(portOption) });
+// The receive-tuning options are only on the receive/capture commands; fall back to the defaults where they are absent
+// (a transmit command), otherwise their unset values would be read as 0.
+PlutoSdr Connect(ParseResult p) => new(new PlutoSdrOptions
+{
+    Host = p.GetValue(hostOption)!,
+    Port = p.GetValue(portOption),
+    SampleRateHz = p.GetResult(rxRateOption) is null ? plutoDefaults.SampleRateHz : p.GetValue(rxRateOption),
+    ReceiveCenterFrequencyHz = p.GetResult(rxCenterOption) is null ? plutoDefaults.ReceiveCenterFrequencyHz : p.GetValue(rxCenterOption),
+    ReceiveBandwidthHz = p.GetResult(rxBandwidthOption) is null ? plutoDefaults.ReceiveBandwidthHz : p.GetValue(rxBandwidthOption),
+    ReceiveGainDb = p.GetResult(rxGainOption) is null ? plutoDefaults.ReceiveGainDb : p.GetValue(rxGainOption),
+});
 
 async Task<IEnumerable<IqBuffer>> LoadChunksAsync(ParseResult p, int overlap, CancellationToken ct)
 {
@@ -135,6 +150,7 @@ async Task<int> TransmitIoHomeAsync(ParseResult p, Func<IoHomeClient, IoHomeRemo
     {
         Sequence = (ushort)p.GetValue(sequenceOption),
         Destination = p.GetResult(destinationOption) is null ? IoHomeFrame.BroadcastAddress : p.GetValue(destinationOption),
+        Manufacturer = p.GetResult(manufacturerOption) is null ? IoHomeRemote.DefaultManufacturer : p.GetValue(manufacturerOption),
     };
     var client = new IoHomeClient(sdr, new IoHomeSettings
     {
@@ -226,14 +242,14 @@ selftestCommand.SetAction(_ =>
 });
 
 // receive / capture / decode (all protocols)
-var receiveCommand = new Command("receive", "Print every decoded frame of all protocols from one shared receive stream.") { hostOption, portOption };
+var receiveCommand = new Command("receive", "Print every decoded frame of all protocols from one shared receive stream.") { hostOption, portOption, rxCenterOption, rxBandwidthOption, rxGainOption, rxRateOption };
 receiveCommand.SetAction((p, ct) => ReceiveAsync(p, "all protocols", sdr => Task.WhenAll(ReceiveDominoAsync(sdr, ct), ReceiveIoHomeAsync(sdr, ct))));
 
 var secondsArgument = new Argument<double>("seconds") { Description = "How long to record." };
 var outputArgument = new Argument<FileInfo>("file.cs16") { Description = "Output file (raw interleaved little-endian int16 I/Q)." };
 var captureCommand = new Command("capture", "Record raw I/Q at the shared receive tuning, flagging and decoding buffers that contain a signal. Example: openhomeradio capture 10 remote.cs16")
 {
-    secondsArgument, outputArgument, hostOption, portOption,
+    secondsArgument, outputArgument, hostOption, portOption, rxCenterOption, rxBandwidthOption, rxGainOption, rxRateOption,
 };
 captureCommand.SetAction(async (p, ct) =>
 {
@@ -321,9 +337,31 @@ ioHomeSendCommand.SetAction((p, ct) => TransmitIoHomeAsync(p, (client, remote) =
 
 var ioHomePairCommand = new Command("pair", "Pair a remote with every actuator in learn mode (1W key transfer). Put the actuator into learn mode first. Example: openhomeradio iohome pair 000102030405060708090A0B0C0D0E0F ABCDEF")
 {
-    keyArgument, ioHomeAddressArgument, sequenceOption, offsetsOption, ioHomeAttenuationOption, hostOption, portOption,
+    keyArgument, ioHomeAddressArgument, sequenceOption, offsetsOption, ioHomeAttenuationOption, manufacturerOption, hostOption, portOption,
 };
 ioHomePairCommand.SetAction((p, ct) => TransmitIoHomeAsync(p, (client, remote) => client.PairAsync(remote, ct)));
+
+var ioHomePairVeluxCommand = new Command("pair-velux", "Pair a remote into a VELUX actuator in pairing mode, reproducing the real PAIR button (RemoveController1W + three no-MAC key transfers). Put the actuator into pairing mode first. Example: openhomeradio iohome pair-velux 000102030405060708090A0B0C0D0E0F C0FFEE --sequence 1")
+{
+    keyArgument, ioHomeAddressArgument, sequenceOption, offsetsOption, ioHomeAttenuationOption, manufacturerOption, hostOption, portOption,
+};
+ioHomePairVeluxCommand.SetAction(async (p, ct) =>
+{
+    if (p.GetResult(sequenceOption) is null)
+        Console.Error.WriteLine("warning: no --sequence given, using 0000.");
+    await using var sdr = Connect(p);
+    var remote = new IoHomeRemote(p.GetValue(keyArgument), p.GetValue(ioHomeAddressArgument))
+    {
+        Sequence = (ushort)p.GetValue(sequenceOption),
+        Manufacturer = p.GetResult(manufacturerOption) is null ? IoHomeRemote.DefaultManufacturer : p.GetValue(manufacturerOption),
+    };
+    var client = new IoHomeClient(sdr, new IoHomeSettings { TxFrequencyOffsetsHz = p.GetValue(offsetsOption) ?? defaultSweep, TxAttenuationDb = p.GetValue(ioHomeAttenuationOption) });
+    Console.Error.WriteLine($"Transmitting at {client.Settings.TxFrequencyOffsetsHz.Count} frequency offset(s) via {sdr.Options.Host}:{sdr.Options.Port}...");
+    foreach (var frame in await client.PairVeluxAsync(remote, ct))
+        Console.WriteLine($"Sent {frame}");
+    Console.WriteLine($"Next sequence {remote.Sequence:X4} (pass --sequence {remote.Sequence:X4} next time).");
+    return ExitSuccess;
+});
 
 var ioHomeReceiveCommand = new Command("receive", "Print received IoHome frames (CRC-checked, MAC not verified) with their raw bytes.") { hostOption, portOption };
 ioHomeReceiveCommand.SetAction((p, ct) => ReceiveAsync(p, "IoHome", sdr => ReceiveIoHomeAsync(sdr, ct)));
@@ -401,7 +439,7 @@ var root = new Command(ToolCommandName, "Send, receive, capture and decode 868 M
     new Command("domino", "Domino protocol (869.0 MHz): blinds, lights and switches.") { dominoSendCommand, dominoReceiveCommand, dominoDecodeCommand },
     new Command("iohome", "IoHome protocol (868.95 MHz, single-way): windows and blinds.")
     {
-        ioHomeSendCommand, ioHomePairCommand, ioHomeReceiveCommand, ioHomeDecodeCommand, ioHomeDiagnoseCommand, genkeyCommand, recoverkeyCommand, verifyCommand,
+        ioHomeSendCommand, ioHomePairCommand, ioHomePairVeluxCommand, ioHomeReceiveCommand, ioHomeDecodeCommand, ioHomeDiagnoseCommand, genkeyCommand, recoverkeyCommand, verifyCommand,
     },
 };
 
