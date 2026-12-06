@@ -14,6 +14,11 @@ namespace OpenHomeRadio.Sdr;
 /// queue up, and each one tunes the transmitter to its signal's centre frequency.
 /// </para>
 /// <para>
+/// <see cref="TransmitAsync"/> returns as soon as the radio holds the samples. The radio's IIO daemon reports nothing
+/// when they have gone out, and closing the buffer earlier would cut the signal short, so the buffer is closed in the
+/// background once the signal's duration plus a margin has passed; the next transmission waits for that.
+/// </para>
+/// <para>
 /// Reception runs one background stream at the fixed wideband tuning of <see cref="PlutoSdrOptions.ReceiveCenterFrequencyHz"/>.
 /// It starts when the first <see cref="ReceiveAsync"/> enumeration begins and stops when the last one ends; every
 /// active enumeration receives the same buffers. If the connection fails, active enumerations throw and the next
@@ -41,17 +46,21 @@ public sealed class PlutoSdr : ISdrTransceiver
     private const double MaxTransmitAttenuationDb = 89.75;
     private static readonly TimeSpan TransmitDrainMargin = TimeSpan.FromMilliseconds(300);
 
+    // Held from the start of a transmission until its buffer is closed, after the signal has gone out.
     private readonly SemaphoreSlim _transmitLock = new(1, 1);
     private readonly ReceiveFanOut _receivers;
+    private readonly TimeProvider _timeProvider;
     private IiodClient? _transmitter;
     private bool _disposed;
 
     /// <summary>Creates a radio handle. No connection is made until the first transmit or receive.</summary>
     /// <param name="options">Connection and receive settings; defaults to <see cref="PlutoSdrOptions"/>'s defaults.</param>
-    public PlutoSdr(PlutoSdrOptions? options = null)
+    /// <param name="timeProvider">Clock for waiting until a transmission has gone out; defaults to the system clock.</param>
+    public PlutoSdr(PlutoSdrOptions? options = null, TimeProvider? timeProvider = null)
     {
         Options = options ?? new PlutoSdrOptions();
         _receivers = new ReceiveFanOut(StreamAsync, Options.ReceiveQueueCapacity);
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>The settings this instance was created with.</summary>
@@ -70,12 +79,13 @@ public sealed class PlutoSdr : ISdrTransceiver
         ArgumentOutOfRangeException.ThrowIfGreaterThan(options.AttenuationDb, MaxTransmitAttenuationDb, nameof(options));
 
         await _transmitLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        string dds;
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             _transmitter ??= await IiodClient.ConnectAsync(Options.Host, Options.Port, Options.Timeout, cancellationToken).ConfigureAwait(false);
             var phy = _transmitter.GetDeviceId(PhyDeviceName);
-            var dds = _transmitter.GetDeviceId(TransmitDeviceName);
+            dds = _transmitter.GetDeviceId(TransmitDeviceName);
             await _transmitter.WriteAttributeAsync(phy, TransmitChannel, SampleRateAttribute, SampleRateHz.ToString(CultureInfo.InvariantCulture), cancellationToken).ConfigureAwait(false);
             await _transmitter.WriteAttributeAsync(phy, TransmitChannel, BandwidthAttribute, options.RfBandwidthHz.ToString(CultureInfo.InvariantCulture), cancellationToken).ConfigureAwait(false);
             await _transmitter.WriteAttributeAsync(phy, TransmitLoChannel, FrequencyAttribute, signal.CenterFrequencyHz.ToString(CultureInfo.InvariantCulture), cancellationToken).ConfigureAwait(false);
@@ -86,17 +96,28 @@ public sealed class PlutoSdr : ISdrTransceiver
 
             await _transmitter.OpenAsync(dds, signal.SampleCount, cancellationToken).ConfigureAwait(false);
             await _transmitter.WriteBufferAsync(dds, signal.Samples, cancellationToken).ConfigureAwait(false);
-            await Task.Delay(signal.Duration + TransmitDrainMargin, cancellationToken).ConfigureAwait(false); // let the DMA push the samples out
-            await _transmitter.CloseAsync(dds, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
-            // The protocol state is unknown after a failure or cancellation: drop the connection (which also releases
-            // the radio's buffer) and reconnect on the next call.
-            if (_transmitter != null)
-                await _transmitter.DisposeAsync().ConfigureAwait(false);
-            _transmitter = null;
+            await DropTransmitterAsync().ConfigureAwait(false);
+            _transmitLock.Release();
             throw;
+        }
+        _ = CloseWhenSentAsync(dds, signal.Duration + TransmitDrainMargin);
+    }
+
+    // Closes the transmit buffer once the DMA has pushed the samples out, then lets the next transmission in. Never throws:
+    // a failure drops the connection, and the next transmission reconnects.
+    private async Task CloseWhenSentAsync(string dds, TimeSpan airtime)
+    {
+        try
+        {
+            await Task.Delay(airtime, _timeProvider).ConfigureAwait(false);
+            await _transmitter!.CloseAsync(dds, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch
+        {
+            await DropTransmitterAsync().ConfigureAwait(false);
         }
         finally
         {
@@ -104,11 +125,20 @@ public sealed class PlutoSdr : ISdrTransceiver
         }
     }
 
+    // The protocol state is unknown after a failure or cancellation: drop the connection (which also releases the radio's
+    // buffer) and reconnect on the next call.
+    private async Task DropTransmitterAsync()
+    {
+        if (_transmitter != null)
+            await _transmitter.DisposeAsync().ConfigureAwait(false);
+        _transmitter = null;
+    }
+
     /// <inheritdoc />
     public IAsyncEnumerable<IqBuffer> ReceiveAsync(CancellationToken cancellationToken = default) =>
         _receivers.SubscribeAsync(cancellationToken);
 
-    /// <summary>Stops reception (active receive enumerations end), waits for a running transmission, and closes the connections.</summary>
+    /// <summary>Stops reception (active receive enumerations end), waits until a running transmission has gone out, and closes the connections.</summary>
     public async ValueTask DisposeAsync()
     {
         await _receivers.DisposeAsync().ConfigureAwait(false);
@@ -116,9 +146,7 @@ public sealed class PlutoSdr : ISdrTransceiver
         try
         {
             _disposed = true;
-            if (_transmitter != null)
-                await _transmitter.DisposeAsync().ConfigureAwait(false);
-            _transmitter = null;
+            await DropTransmitterAsync().ConfigureAwait(false);
         }
         finally
         {

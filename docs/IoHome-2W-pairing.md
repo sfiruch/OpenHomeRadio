@@ -73,7 +73,8 @@ Reactive challenge/response means: hear the actuator's `0x3C`, compute, and tran
 - Receive is buffered: 262 144 samples ÷ 2.5 MS/s = **~105 ms per buffer**, demodulated only after the whole buffer
   arrives over TCP. Earliest we *see* a frame ≈ 100–300 ms after it is on air.
 - Transmit has ~6 attribute writes (each a TCP round-trip to the Pluto), a DDS open/write, a 52-byte preamble (~13 ms),
-  and a hard `signal.Duration + 300 ms` drain wait. Earliest response ≈ **≥350 ms**.
+  and the previous transmission's buffer stays open for its `signal.Duration + 300 ms` before the next can start.
+  Earliest response ≈ **≥350 ms**.
 
 That is ~100× too slow for a 2.7 ms window, and the receiver only covers channel 2 today (centre 868.75 MHz, 1 MHz analog
 BW → ~868.25–869.25 MHz; channel 3 at 869.85 MHz is outside it). **Conclusion: reactive 2W over the *network* link is not

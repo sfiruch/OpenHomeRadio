@@ -108,8 +108,10 @@ internal sealed class FakeIiodServer : IAsyncDisposable
                         break;
                     case "CLOSE":
                         openDevices.Remove(words[1]);
+                        // Logged before the reply, so a client that has seen its last CLOSE answered finds it in the log.
+                        Log.Enqueue((connection, line, payload));
                         await WriteLineAsync(stream, "0");
-                        break;
+                        continue;
                     case "READBUF":
                         var length = int.Parse(words[2], CultureInfo.InvariantCulture);
                         await _receivePermits.WaitAsync(_stop.Token);

@@ -67,7 +67,10 @@ public sealed class IoHomeSettings
         }
     } = DefaultTxFrequencyOffsetsHz;
 
-    /// <summary>Pause between the transmissions of a sweep. Other transmissions on the same radio may run in the pauses.</summary>
+    /// <summary>
+    /// Pause between handing the radio one transmission of a sweep and the next. Other transmissions on the same radio
+    /// may run in the pauses; the radio never starts a transmission before the previous one has gone out.
+    /// </summary>
     public TimeSpan SweepPause { get; init; } = TimeSpan.FromMilliseconds(400);
 
     /// <summary>

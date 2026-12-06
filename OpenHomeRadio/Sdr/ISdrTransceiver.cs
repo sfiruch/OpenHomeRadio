@@ -19,11 +19,12 @@ public interface ISdrTransceiver : IAsyncDisposable
 
     /// <summary>
     /// Transmits <paramref name="signal"/> once, with the transmitter tuned to its <see cref="IqBuffer.CenterFrequencyHz"/>.
-    /// Completes when the samples have been sent. Concurrent calls are queued and transmitted one after another.
+    /// Completes once the radio holds the samples, which may still be going out. Concurrent and later calls are queued
+    /// and transmitted one after another, each once the previous signal has gone out.
     /// </summary>
     /// <param name="signal">The baseband signal; its sample rate must equal <see cref="SampleRateHz"/>.</param>
     /// <param name="options">Output power and analog filter settings for this transmission.</param>
-    /// <param name="cancellationToken">Cancels waiting for, or performing, the transmission.</param>
+    /// <param name="cancellationToken">Cancels waiting for the radio or handing it the samples; a signal the radio holds goes out in full.</param>
     Task TransmitAsync(IqBuffer signal, TransmitOptions options, CancellationToken cancellationToken = default);
 
     /// <summary>

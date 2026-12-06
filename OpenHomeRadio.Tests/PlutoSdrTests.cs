@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.Time.Testing;
 using OpenHomeRadio.Sdr;
 
 namespace OpenHomeRadio.Tests;
@@ -96,6 +97,30 @@ public sealed class PlutoSdrTests
             }
         }
         CollectionAssert.AreEquivalent(new short[] { FillA, FillB }, written.Select(w => w[0]).ToArray());
+    }
+
+    [TestMethod]
+    public async Task Transmit_ReturnsOnceTheRadioHoldsTheSamples_AndClosesTheBufferAfterTheyHaveGoneOut()
+    {
+        // Longer than the test signal's 0.4 ms plus any sensible drain margin.
+        var longerThanTheSignalHasToGoOut = TimeSpan.FromSeconds(1);
+        var time = new FakeTimeProvider();
+        await using var server = new FakeIiodServer();
+        var sdr = new PlutoSdr(new PlutoSdrOptions { Host = "127.0.0.1", Port = server.Port }, time);
+        var signal = new IqBuffer(new short[2 * TransmitSamples], TestSignals.SharedCenterHz, TestSignals.SampleRateHz);
+
+        await sdr.TransmitAsync(signal, new TransmitOptions(0, BandwidthHz));
+        var second = sdr.TransmitAsync(signal, new TransmitOptions(0, BandwidthHz));
+
+        Assert.IsFalse(second.IsCompleted, "the second transmission waits until the first has gone out");
+        Assert.IsFalse(server.Log.Any(e => e.Command.StartsWith("CLOSE", StringComparison.Ordinal)), "the first signal is still going out");
+        time.Advance(longerThanTheSignalHasToGoOut);
+        await second;
+        time.Advance(longerThanTheSignalHasToGoOut);
+        await sdr.DisposeAsync();
+
+        CollectionAssert.AreEqual(new[] { "OPEN", "WRITEBUF", "CLOSE", "OPEN", "WRITEBUF", "CLOSE" },
+            server.Log.Select(e => e.Command.Split(' ')[0]).Where(c => c is "OPEN" or "WRITEBUF" or "CLOSE").ToArray());
     }
 
     [TestMethod]

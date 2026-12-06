@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0]
+
+### Changed
+- **Breaking:** `ISdrTransceiver.TransmitAsync` completes once the radio holds the samples, not once they have gone
+  out. `PlutoSdr` no longer waits for the signal's duration plus 300 ms: it closes the buffer in the background once
+  the signal has gone out, and the next transmission waits for that. Dispose the radio before the process exits, or
+  the end of the last signal may be cut off; a receiver started right after a transmission may hear its tail.
+  Cancellation no longer cuts a signal short that the radio already holds.
+
+### Added
+- `PlutoSdr` takes an optional `TimeProvider`.
+
+## [0.3.0]
+
+### Added
+- `IoHomeClient.PairVeluxAsync`: VELUX-format 1W pairing.
+
 ## [0.2.0]
 
 ### Changed
