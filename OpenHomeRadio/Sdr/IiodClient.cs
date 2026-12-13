@@ -20,7 +20,6 @@ internal sealed class IiodClient : IAsyncDisposable
     private readonly NetworkStream _stream;
     private readonly BufferedStream _reader;
     private readonly TimeSpan _timeout;
-    private readonly Dictionary<(string Device, string Channel, string Attribute), string> _written = [];
     private Dictionary<string, string> _deviceIds = [];
     private byte[] _receiveBytes = [];
 
@@ -62,19 +61,18 @@ internal sealed class IiodClient : IAsyncDisposable
     public string GetDeviceId(string name) =>
         _deviceIds.TryGetValue(name, out var id) ? id : throw new IOException($"The radio does not expose the IIO device '{name}'.");
 
-    /// <summary>Writes a device or channel attribute, skipping the write if this connection already set that value.</summary>
+    /// <summary>
+    /// Writes a device or channel attribute. Always sent, even when this connection wrote the same value before: other
+    /// clients of the radio (another process, the CLI) may have changed it since.
+    /// </summary>
     public Task WriteAttributeAsync(string device, string channel, string attribute, string value, CancellationToken cancellationToken) =>
-        _written.TryGetValue((device, channel, attribute), out var current) && current == value
-            ? Task.CompletedTask
-            : WithTimeoutAsync(_timeout, async ct =>
-            {
-                var data = Encoding.ASCII.GetBytes(value);
-                await SendAsync($"WRITE {device} {channel} {attribute} {data.Length}", ct).ConfigureAwait(false);
-                await _stream.WriteAsync(data, ct).ConfigureAwait(false);
-                await ReadIntegerAsync(ct).ConfigureAwait(false);
-                _written[(device, channel, attribute)] = value;
-                return true;
-            }, cancellationToken);
+        WithTimeoutAsync(_timeout, async ct =>
+        {
+            var data = Encoding.ASCII.GetBytes(value);
+            await SendAsync($"WRITE {device} {channel} {attribute} {data.Length}", ct).ConfigureAwait(false);
+            await _stream.WriteAsync(data, ct).ConfigureAwait(false);
+            return await ReadIntegerAsync(ct).ConfigureAwait(false);
+        }, cancellationToken);
 
     /// <summary>Opens a streaming buffer of <paramref name="samples"/> I/Q samples on the device's first I/Q channel pair.</summary>
     public Task OpenAsync(string device, int samples, CancellationToken cancellationToken) =>

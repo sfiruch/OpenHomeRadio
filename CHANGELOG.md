@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1]
+
+### Fixed
+- `PlutoSdr` writes every radio setting (sample rate, bandwidth, frequency, gain) for each transmission. It used to
+  skip a setting its connection had already written with the same value, so a long-lived instance kept transmitting
+  with whatever another client of the radio (the CLI, another process) had set since, e.g. 10 dB less power.
+
 ## [0.4.0]
 
 ### Changed

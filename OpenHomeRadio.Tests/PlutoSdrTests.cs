@@ -124,6 +124,28 @@ public sealed class PlutoSdrTests
     }
 
     [TestMethod]
+    public async Task Transmit_RewritesTheSettingsEachTime_BecauseAnotherClientMayHaveChangedThem()
+    {
+        const int Transmissions = 2;
+        var longerThanTheSignalHasToGoOut = TimeSpan.FromSeconds(1);
+        var time = new FakeTimeProvider();
+        await using var server = new FakeIiodServer();
+        var sdr = new PlutoSdr(new PlutoSdrOptions { Host = "127.0.0.1", Port = server.Port }, time);
+        var signal = new IqBuffer(new short[2 * TransmitSamples], TestSignals.SharedCenterHz, TestSignals.SampleRateHz);
+
+        for (var i = 0; i < Transmissions; i++)
+        {
+            await sdr.TransmitAsync(signal, new TransmitOptions(0, BandwidthHz));
+            time.Advance(longerThanTheSignalHasToGoOut);
+        }
+        await sdr.DisposeAsync();
+
+        var writes = server.Log.Select(e => e.Command).Where(c => c.StartsWith($"WRITE {FakeIiodServer.PhyId} ", StringComparison.Ordinal)).ToArray();
+        foreach (var setting in new[] { "OUTPUT voltage0 sampling_frequency", "OUTPUT voltage0 rf_bandwidth", $"{TransmitLoChannel} frequency", "OUTPUT voltage0 hardwaregain" })
+            Assert.AreEqual(Transmissions, writes.Count(c => c.Contains(setting, StringComparison.Ordinal)), $"{setting} is written for every transmission");
+    }
+
+    [TestMethod]
     public async Task Transmit_WrongSampleRate_IsRejectedBeforeConnecting()
     {
         await using var server = new FakeIiodServer();
