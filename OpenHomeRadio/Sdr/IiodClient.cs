@@ -111,6 +111,10 @@ internal sealed class IiodClient : IAsyncDisposable
             Buffer.BlockCopy(samples.ToArray(), 0, bytes, 0, bytes.Length);
             await SendAsync($"WRITEBUF {device} {bytes.Length}", ct).ConfigureAwait(false);
             await _stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+            // iiod answers WRITEBUF twice (as libiio's read_error_code expects): first a status line sent
+            // before it reads the samples, then the final result (bytes written, or an error). Both must be
+            // consumed or every later reply is read one command late.
+            _ = await ReadIntegerAsync(ct).ConfigureAwait(false);
             return await ReadIntegerAsync(ct).ConfigureAwait(false);
         }, cancellationToken);
 

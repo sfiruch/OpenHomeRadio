@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.2]
+
+### Fixed
+- `PlutoSdr` reads both replies iiod sends to `WRITEBUF` (a status line before it reads the samples, then the bytes
+  written). It used to read only the first, leaving every later command one reply behind: the connection silently fell
+  out of sync, commands raced ahead of the radio without noticing its errors, and after the first send later
+  transmissions could stop working.
+
 ## [0.4.1]
 
 ### Fixed

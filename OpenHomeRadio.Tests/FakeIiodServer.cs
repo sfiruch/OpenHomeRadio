@@ -49,6 +49,9 @@ internal sealed class FakeIiodServer : IAsyncDisposable
     /// <summary>Number of OPEN commands for a device whose buffer was already open (iiod answers EBUSY).</summary>
     public int DoubleOpens;
 
+    /// <summary>Makes the next OPEN fail with -EBUSY, to test that a command's error reply reaches the client.</summary>
+    public bool FailNextOpen { get; set; }
+
     public void ReleaseReceiveBuffers(int count) => _receivePermits.Release(count);
 
     public async ValueTask DisposeAsync()
@@ -101,6 +104,11 @@ internal sealed class FakeIiodServer : IAsyncDisposable
                         await WriteLineAsync(stream, value.Length.ToString(CultureInfo.InvariantCulture));
                         break;
                     case "OPEN":
+                        if (FailNextOpen) {
+                            FailNextOpen = false;
+                            await WriteLineAsync(stream, BusyError.ToString(CultureInfo.InvariantCulture));
+                            break;
+                        }
                         var opened = openDevices.Add(words[1]);
                         if (!opened)
                             Interlocked.Increment(ref DoubleOpens);
@@ -123,6 +131,8 @@ internal sealed class FakeIiodServer : IAsyncDisposable
                         await stream.WriteAsync(bytes, _stop.Token);
                         break;
                     case "WRITEBUF":
+                        // Like iiod, answer twice: a status line before reading the samples, then the bytes written.
+                        await WriteLineAsync(stream, "0");
                         var written = new byte[int.Parse(words[2], CultureInfo.InvariantCulture)];
                         await stream.ReadExactlyAsync(written, _stop.Token);
                         var writtenSamples = new short[written.Length / sizeof(short)];

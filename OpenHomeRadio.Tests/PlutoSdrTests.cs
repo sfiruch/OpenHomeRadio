@@ -146,6 +146,22 @@ public sealed class PlutoSdrTests
     }
 
     [TestMethod]
+    public async Task Transmit_ReadsBothWriteBufferReplies_SoLaterCommandsSeeTheirOwnErrors()
+    {
+        var longerThanTheSignalHasToGoOut = TimeSpan.FromSeconds(1);
+        var time = new FakeTimeProvider();
+        await using var server = new FakeIiodServer();
+        var sdr = new PlutoSdr(new PlutoSdrOptions { Host = "127.0.0.1", Port = server.Port }, time);
+        var signal = new IqBuffer(new short[2 * TransmitSamples], TestSignals.SharedCenterHz, TestSignals.SampleRateHz);
+
+        await sdr.TransmitAsync(signal, new TransmitOptions(0, BandwidthHz));
+        time.Advance(longerThanTheSignalHasToGoOut);
+        server.FailNextOpen = true;
+
+        await Assert.ThrowsExactlyAsync<IOException>(() => sdr.TransmitAsync(signal, new TransmitOptions(0, BandwidthHz)));
+    }
+
+    [TestMethod]
     public async Task Transmit_WrongSampleRate_IsRejectedBeforeConnecting()
     {
         await using var server = new FakeIiodServer();
